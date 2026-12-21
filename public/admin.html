@@ -1,6 +1,80 @@
 <!DOCTYPE html>
 
-<html lang="en-NZ"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><meta content="#070f23" name="theme-color"/><meta content="noindex,nofollow" name="robots"/><title>Organiser dashboard | MBL Bagsic Law League</title><link href="assets/mbl-nav.webp" rel="icon"/><link href="style.css?v=poster-s2-2" rel="stylesheet"/><link href="admin.css?v=poster-s2-2" rel="stylesheet"/><link href="style-redesign.css?v=poster-s2-2" rel="stylesheet"/><script defer="" src="admin.js?v=poster-s2-2"></script><link href="league.css?v=poster-s2-2" rel="stylesheet"/><script defer="True" src="admin-season.js?v=poster-s2-2"></script><link href="media.css?v=poster-s2-2" rel="stylesheet"><script defer src="season-media.js?v=poster-s2-2"></script><script defer src="media-admin.js?v=poster-s2-2"></script></head><body class="admin-page"><a class="skip-link" href="#main">Skip to content</a><header class="site-header"><div class="container nav"><a aria-label="MBL league homepage" class="brand" href="index.html"><img alt="" height="48" src="assets/mbl-nav.webp" width="72"/><span>MBL <b>LEAGUE</b><small>BAGSIC LAW LEAGUE</small></span></a><div class="admin-header-actions"><span class="private-label"><svg aria-hidden="true" class="icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M12 3 3 7v5c0 5 9 10 9 10s9-5 9-10V7l-9-4Z"></path><path d="m8 12 3 3 5-6"></path></svg> Organiser access</span><a class="btn secondary" href="index.html">View website</a></div></div></header><main class="admin-main container" id="main"><div class="admin-title"><div><p class="eyebrow">MBL &middot; ALL SEASONS</p><h1>League operations.</h1><p>Team entries, payment reviews and tournament enquiries.</p></div><div class="studio-jump"><a class="btn secondary" href="#studio-poster">Event Poster</a><a href="#season-media" class="btn secondary">Gallery &amp; Champions</a><button class="btn primary" id="refresh" type="button">Refresh records</button></div></div><section class="panel admin-section mbl-admin-seasons" id="seasonManager"><div class="admin-toolbar"><div><p class="eyebrow">PERMANENT MBL WEBSITE</p><h2>Season Manager</h2><p>Save the settings, then choose Set as active to feature a season. Choose Open for registration to accept entries.</p></div>
+<html lang="en-NZ"><head><meta charset="utf-8"/><meta content="width=device-width,initial-scale=1" name="viewport"/><meta content="#070f23" name="theme-color"/><meta content="noindex,nofollow" name="robots"/><title>Organiser dashboard | MBL Bagsic Law League</title><link href="assets/mbl-nav.webp" rel="icon"/><link href="style.css?v=poster-s2-2" rel="stylesheet"/><link href="admin.css?v=poster-s2-2" rel="stylesheet"/><link href="style-redesign.css?v=poster-s2-2" rel="stylesheet"/><script defer="" src="admin.js?v=poster-s2-2"></script><link href="league.css?v=poster-s2-2" rel="stylesheet"/><script defer="True" src="admin-season.js?v=poster-s2-2"></script><link href="media.css?v=poster-s2-2" rel="stylesheet"><script defer src="season-media.js?v=poster-s2-2"></script><script defer src="media-admin.js?v=poster-s2-2"></script><link rel="stylesheet" href="sponsors.css?v=partners-1"><script defer src="sponsors.js?v=partners-1"></script><script defer src="sponsors-admin.js?v=partners-1"></script></head><body class="admin-page"><a class="skip-link" href="#main">Skip to content</a><header class="site-header"><div class="container nav"><a aria-label="MBL league homepage" class="brand" href="index.html"><img alt="" height="48" src="assets/mbl-nav.webp" width="72"/><span>MBL <b>LEAGUE</b><small>BAGSIC LAW LEAGUE</small></span></a><div class="admin-header-actions"><span class="private-label"><svg aria-hidden="true" class="icon" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.65" viewBox="0 0 24 24"><path d="M12 3 3 7v5c0 5 9 10 9 10s9-5 9-10V7l-9-4Z"></path><path d="m8 12 3 3 5-6"></path></svg> Organiser access</span><a class="btn secondary" href="index.html">View website</a></div></div></header><main class="admin-main container" id="main"><div class="admin-title"><div><p class="eyebrow">MBL &middot; ALL SEASONS</p><h1>League operations.</h1><p>Team entries, payment reviews and tournament enquiries.</p></div><div class="studio-jump"><a class="btn secondary" href="#studio-poster">Event Poster</a><a href="#season-media" class="btn secondary">Gallery &amp; Champions</a><a class="btn secondary" href="#sponsors-admin" id="spOpen">Sponsors</a><button class="btn primary" id="refresh" type="button">Refresh records</button></div></div><section class="sp-manager" id="sponsors-admin" hidden aria-labelledby="spAdminTitle">
+ <div class="sp-tools sp-mast">
+  <div><span class="sp-kicker">League operations</span><h2 id="spAdminTitle">Sponsors</h2></div>
+  <label>Editing season<select id="spSeason" disabled></select></label>
+  <button class="sp-button" id="spClose" type="button">Close</button>
+ </div>
+ <div class="sp-tools sp-status"><span id="spState" role="status">Loading sponsors…</span><button type="button" class="sp-link" id="spReload">Reload sponsors</button></div>
+ <p class="sp-error" id="spError" role="alert" hidden></p>
+ <fieldset id="spFields" disabled>
+ <div class="sp-work">
+  <div class="sp-panel">
+   <div class="sp-row"><h3>Partners <span id="spTotal"></span></h3><button id="spNew" class="sp-button sp-primary" type="button">+ Add sponsor</button></div>
+   <p id="spListNote" class="sp-muted"></p>
+   <div id="spList"></div>
+   <div id="spCopyBox" hidden>
+    <label>Copy selected sponsor to<select id="spTarget"></select></label>
+    <button id="spCopy" class="sp-button" type="button">Copy to season</button>
+    <p class="sp-muted">Creates a private draft in the selected season using the same artwork. The original stays here.</p>
+   </div>
+  </div>
+  <div class="sp-panel" id="spEdit">
+   <h3 id="spEditTitle">Sponsor details</h3>
+   <p id="spHint" class="sp-muted">Select a partner or add your first sponsor.</p>
+   <div id="spDetails" hidden>
+    <div class="sp-form">
+     <label class="sp-wide">Sponsor name<input id="spName" maxlength="80" placeholder="Business or organisation" autocomplete="off"></label>
+     <label>Package<select id="spTier"><option>Platinum</option><option>Gold</option><option>Silver</option><option>Bronze</option><option>Community</option></select></label>
+     <label>Display order<input type="number" id="spOrder" min="1" max="999" step="1" inputmode="numeric"></label>
+     <label class="sp-wide">Website or Facebook link (optional)<input id="spUrl" type="url" maxlength="500" placeholder="https://…" autocomplete="off"></label>
+     <label class="sp-wide">Description (optional)<textarea rows="2" maxlength="360" id="spDesc" placeholder="Introduce this partner in a sentence or two."></textarea></label>
+     <div><b>Logo or artwork</b><div id="spLogoImage" class="sp-thumb"></div>
+       <label class="sp-upload">Choose logo<input type="file" id="spLogo" accept="image/png,image/jpeg,image/webp"></label></div>
+     <div><b>Banner (optional)</b><div id="spBannerImage" class="sp-thumb"></div>
+       <label class="sp-upload">Choose banner<input type="file" id="spBanner" accept="image/png,image/jpeg,image/webp"></label>
+       <button type="button" id="spClearBanner" class="sp-link" hidden>Remove banner</button></div>
+    </div>
+    <p class="sp-muted">JPG, PNG or WebP up to 15 MB. Transparent logos and wide banners work best. We optimise a copy for the web.</p>
+    <div class="sp-checks">
+     <label><input type="checkbox" id="spEnabled">Include when published</label>
+     <label><input type="checkbox" id="spHome">Show on homepage</label>
+     <label><input type="checkbox" id="spSlide">Include in slideshow</label>
+    </div>
+    <p class="sp-muted">Platinum and Gold keep a fixed homepage spot when enabled. Other tiers appear in the slideshow or as fixed cards. Lower order numbers come first.</p>
+    <button type="button" class="sp-link sp-danger" id="spRemove">Remove sponsor</button>
+   </div>
+  </div>
+ </div>
+ <div class="sp-work sp-options">
+  <div class="sp-panel"><h3>Homepage slideshow</h3>
+    <div class="sp-checks"><label><input type="checkbox" id="spRoll">Enable slideshow</label>
+    <label><input type="checkbox" id="spAuto">Play automatically</label></div>
+    <label>Seconds per slide (3–20)<input id="spSeconds" type="number" min="3" max="20" step="1" inputmode="numeric"></label>
+    <p class="sp-muted">Switch off the slideshow to display a grid. With only one logo, the image stays still.</p>
+    <div class="sp-checks"><label><input type="checkbox" id="spPast">Show past partners until this season has sponsors</label></div>
+    <p class="sp-muted">Past partners appear under their original season. The archive is always available on the Sponsors page.</p>
+  </div>
+  <div class="sp-panel"><h3>Sponsorship proposal</h3>
+    <p class="sp-muted">Optional PDF up to 8 MB. When published, anyone can download this file. Upload the public version only.</p>
+    <label class="sp-upload">Choose PDF<input type="file" id="spPdf" accept=".pdf,application/pdf"></label>
+    <div class="sp-tools"><a class="sp-link" id="spDownload" hidden download>Review PDF ↓</a><button id="spClearPdf" type="button" class="sp-link sp-danger" hidden>Remove PDF</button></div>
+  </div>
+ </div>
+ <div class="sp-foot">
+  <p id="spFootNote">Save a private draft or publish all selected sponsors and settings for this season.</p>
+  <div class="sp-tools"><button type="button" id="spPreview" class="sp-button">Preview</button>
+   <button type="button" id="spDraft" class="sp-button">Save draft</button>
+   <button type="button" id="spPublish" class="sp-button sp-primary">Save &amp; publish</button></div>
+ </div>
+ </fieldset>
+ <dialog class="sp-dialog" id="spDialog" aria-label="Sponsor preview">
+   <div class="sp-tools"><b>Preview only</b><button type="button" class="sp-button" id="spPreviewHome">Homepage</button><button type="button" class="sp-button" id="spPreviewPage">Sponsors page</button><button type="button" class="sp-button" id="spDismiss">Close</button></div>
+   <div id="spSample" class="sp-view"></div>
+ </dialog>
+</section>
+<section class="panel admin-section mbl-admin-seasons" id="seasonManager"><div class="admin-toolbar"><div><p class="eyebrow">PERMANENT MBL WEBSITE</p><h2>Season Manager</h2><p>Save the settings, then choose Set as active to feature a season. Choose Open for registration to accept entries.</p></div>
 <div class="mbl-admin-season-buttons"><button class="btn secondary" id="newSeason" type="button">+ New season</button><button class="btn primary" id="activateSeason" type="button">Set as active</button></div></div>
 <p class="mbl-operator-note"><strong>Currently featured:</strong> <span id="adminActiveSeason">Checking&hellip;</span> &middot; Registration status is a separate setting. </p>
 <form class="mbl-admin-form" id="seasonForm"><div class="mbl-control-grid">

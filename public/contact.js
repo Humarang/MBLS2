@@ -2,6 +2,7 @@
   'use strict';
   const form = document.getElementById('contactForm');
   if (!form) return;
+  if(new URLSearchParams(location.search).get('topic')==='sponsorship' && !form.elements.subject.value) form.elements.subject.value='MBL sponsorship enquiry';
   const status = document.getElementById('contactStatus');
   const submit = document.getElementById('contactSubmit');
   let busy = false, contactId = null, lastSnapshot = '', uncertain = false;

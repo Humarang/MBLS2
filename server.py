@@ -72,6 +72,16 @@ def _valid_time(value):
 
 def _cloud_data_valid(action, data, sent):
     # A generic HTTP 200 or HTML login page is never accepted as a saved entry.
+    if action in ('sponsorFeed','sponsorEditor'):
+        return (isinstance(data.get('activeSeasonId'),str) and isinstance(data.get('catalog'),list) and
+                all(isinstance(row,dict) and isinstance(row.get('seasonId'),str) and isinstance(row.get('live'),dict) and
+                    (action!='sponsorFeed' or set(row)=={'seasonId','name','live'}) for row in data['catalog']))
+    if action=='sponsorUpload':
+        return bool(re.fullmatch(r'[0-9a-f-]{36}\.(png|jpg|pdf)',str(data.get('id','')))) and data['id'].endswith('.'+sent['ext'])
+    if action=='sponsorSave':
+        return data.get('seasonId')==sent.get('seasonId') and data.get('mode')==sent.get('mode') and bool(data.get('revision')) and isinstance(data.get('live'),dict) and isinstance(data.get('draft'),dict)
+    if action in ('sponsorAdminAsset','sponsorAsset'):
+        return data.get('id')==sent.get('id') and isinstance(data.get('content'),str)
     if action in ('mediaFeed','mediaEditor'):
         return isinstance(data.get('catalog'),list) and all(isinstance(row,dict) and isinstance(row.get('seasonId'),str) and (action!='mediaFeed' or not any(k in row for k in ('draft','revision','teamNames','posterDraft','posterRevision','posterOriginal'))) for row in data['catalog'])
     if action in ('mediaPhoto','mediaAdminPhoto'):
@@ -132,6 +142,8 @@ def google_call(action,data=None):
         code=result.get('code')
         if code not in (400,404,409,413,503): code=503
         message=result.get('error','Google database request failed.') if code!=503 else 'Google database unavailable or not authorised. Save offline or retry later; contact the organiser if it persists.'
+        if action.startswith('sponsor') and (code==503 or message=='Unknown database action.'):
+            message='Check the Apps Script deployment, setupSponsors and access to the media folder.'
         if action.startswith('media'):
             if code==503:message='Media service unavailable. Check the Apps Script deployment, setupMedia and Drive permissions.'
             if message=='Unknown database action.': message='Update the existing Apps Script deployment and run setupMedia before using the gallery.'
@@ -297,12 +309,28 @@ def album_image(start,m,admin):
     if len(image)>4194304 or not image.startswith(bytes([255,216,255])) or not image.endswith(bytes([255,217])):raise APIError(503,'Invalid image.')
     return reply(start,200,image,'image/jpeg')
 
+def sponsor_asset(start,match,admin=False):
+    sid,ref=match.groups()
+    row=google_call('sponsorAdminAsset' if admin else 'sponsorAsset',{'id':ref,'seasonId':sid})[1]
+    try: content=base64.b64decode(row['content'],validate=True)
+    except (TypeError,ValueError): raise APIError(503,'Invalid sponsor file.')
+    ext=ref.rsplit('.',1)[1]
+    mime,signature={'pdf':('application/pdf',b'%PDF-'),'jpg':('image/jpeg',b'\xff\xd8\xff'),'png':('image/png',b'\x89PNG\r\n\x1a\n')}[ext]
+    if not content.startswith(signature) or len(content)>(8 if ext=='pdf' else 4)*1048576:raise APIError(503,'Invalid sponsor file.')
+    headers=[('Content-Disposition',f'attachment; filename="MBL-Season-{sid}-Sponsorship.pdf"')] if ext=='pdf' else []
+    return reply(start,200,content,mime,headers)
+
 def application(e,start):
     try:
         method=e.get('REQUEST_METHOD','GET'); path=e.get('PATH_INFO','/')
         if path=='/admin' or path=='/admin.html' or path.startswith('/api/admin/'):
             if not authenticated(e): return protected(start)
             if path in ('/admin','/admin.html') and method=='GET':return serve_file(start,'admin.html',origin_of(e))
+            if path=='/api/admin/sponsors' and method=='GET':return reply(start,200,google_call('sponsorEditor')[1])
+            if path=='/api/admin/sponsors' and method=='POST':return reply(start,200,admin_post(e,'sponsorSave',262144))
+            if path=='/api/admin/sponsors/upload' and method=='POST':return reply(start,200,admin_post(e,'sponsorUpload',MAX_BODY))
+            sponsor=re.fullmatch(r'/api/admin/sponsors/([1-9][0-9]{0,3})/([0-9a-f-]{36}\.(?:png|jpg|pdf))',path)
+            if sponsor and method=='GET':return sponsor_asset(start,sponsor,True)
             if path=='/api/admin/gallery' and method=='GET':return reply(start,200,google_call('mediaEditor')[1])
             if path=='/api/admin/gallery' and method=='POST':return reply(start,200,admin_post(e,'mediaSave',196608))
             if path=='/api/admin/gallery/upload' and method=='POST':return reply(start,200,admin_post(e,'mediaUpload',5700000))
@@ -333,6 +361,9 @@ def application(e,start):
                     if e.get('HTTP_X_MBL_ADMIN')!='1':raise APIError(403,'Missing organiser request token.')
                     return reply(start,200,update_status(rid,read_json(e,4096)))
             raise APIError(404,'Organiser endpoint not found.')
+        if path=='/api/sponsors' and method=='GET':return reply(start,200,google_call('sponsorFeed')[1])
+        sponsor=re.fullmatch(r'/api/sponsors/([1-9][0-9]{0,3})/([0-9a-f-]{36}\.(?:png|jpg|pdf))',path)
+        if sponsor and method=='GET':return sponsor_asset(start,sponsor)
         if path=='/api/gallery' and method=='GET':return reply(start,200,google_call('mediaFeed')[1])
         media=re.fullmatch(r'/api/gallery/([1-9][0-9]{0,3})/([0-9a-f-]{36})',path)
         if media and method=='GET':return album_image(start,media,False)
@@ -346,7 +377,7 @@ def application(e,start):
         if method!='GET': raise APIError(405,'Method not allowed.')
         # Explicit root pages and assets only (including admin.js, not admin HTML aliases).
         name=path.lstrip('/') or 'index.html'
-        if name in {'index.html','event.html','format.html','requirements.html','registration.html','gallery.html','sponsors.html','contact.html','privacy.html','style.css','style-redesign.css','design-app.js','site.js','registration-app.js','gallery.js','contact.js','admin.js','admin.css','sw.js','league.js','tournaments.js','tournaments.html','league.css','admin-season.js','season-media.js','media-admin.js','media.css'} or (name.startswith('assets/') and '..' not in name.split('/')):
+        if name in {'index.html','event.html','format.html','requirements.html','registration.html','gallery.html','sponsors.html','contact.html','privacy.html','style.css','style-redesign.css','design-app.js','site.js','registration-app.js','gallery.js','contact.js','admin.js','admin.css','sw.js','league.js','tournaments.js','tournaments.html','league.css','admin-season.js','season-media.js','media-admin.js','media.css','sponsors.js','sponsors.css','sponsors-admin.js'} or (name.startswith('assets/') and '..' not in name.split('/')):
             return serve_file(start,name,origin_of(e))
         origin=origin_of(e)
         if name=='robots.txt': return reply(start,200,f'User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: {origin}/sitemap.xml\n','text/plain; charset=utf-8')
