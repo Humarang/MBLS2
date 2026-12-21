@@ -27,6 +27,7 @@
       if(!Number.isFinite(eventStart))return;
       const tick=()=>{
         const remaining=Math.max(0,eventStart-Date.now());
+        const counter=document.querySelector('.countdown');if(counter)counter.hidden=!remaining || season.status==='completed';
         const units={days:Math.floor(remaining/86400000),hours:Math.floor(remaining%86400000/3600000),minutes:Math.floor(remaining%3600000/60000),seconds:Math.floor(remaining%60000/1000)};
         Object.entries(units).forEach(([id,num])=>{const el=document.getElementById(id);if(el)el.textContent=String(num).padStart(2,'0');});
         if(!remaining && document.getElementById('countLabel'))document.getElementById('countLabel').textContent='Event day has arrived';
@@ -35,6 +36,22 @@
       if(tick()) {const timer=setInterval(()=>{if(!tick())clearInterval(timer);},1000);}
     };
     if (window.MBLLeague) window.MBLLeague.then(startCountdown).catch(()=>{const label=document.getElementById('countLabel');if(label)label.textContent='Official date will be announced';});
+  }
+  const checklist=document.getElementById('ready-list');
+  if(checklist){
+    const checks=[...checklist.querySelectorAll('input[type="checkbox"]')];
+    const meter=checklist.querySelector('progress');
+    const summary=checklist.querySelector('[role="status"]');
+    const update=()=>{
+      const count=checks.filter(item=>item.checked).length;
+      meter.max=checks.length;
+      meter.value=count;
+      summary.textContent=count+' of '+checks.length+' ready';
+    };
+    update();
+    meter.parentElement.hidden=false;
+    checklist.addEventListener('change',update);
+    window.addEventListener('pageshow',update);
   }
   // Only public pages register the offline worker. Admin records and payment
   // proofs are excluded from its cache by an exact allowlist in sw.js.

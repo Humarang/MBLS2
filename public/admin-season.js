@@ -28,6 +28,7 @@
     $('previewVenue').textContent=venue||'Venue to be announced';
     $('previewAddress').textContent=address||'Location not yet confirmed';
     $('previewPrize').textContent=prize||'Prize to be announced';
+    if($('teamFeeAdminPreview'))$('teamFeeAdminPreview').textContent=`Team total: NZ$${(5*Number($('feePerPlayer').value||0)).toLocaleString('en-NZ')} (5 starters). One substitute OR coach is free.`;
     const map=$('previewVenueMap');
     if(venue||address){map.hidden=false;map.href=`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent([venue,address].filter(Boolean).join(', '))}`;}
     else {map.hidden=true;map.removeAttribute('href');}
@@ -46,10 +47,20 @@
     try {data=await response.json();}catch {throw Error('Server returned a non-JSON response. Check deployment and retry.');}
     if(!response.ok)throw Error(data.error||'Request unsuccessful.');return data;
   }
-  const values=()=>Object.fromEntries(Object.entries(fields).map(([k,id])=>[k,$(id)?.value.trim()||'']));
+  const values=()=>{
+    const d=Object.fromEntries(Object.entries(fields).map(([k,id])=>[k,$(id)?.value.trim()||'']));
+    if(Number(d.seasonId)>=2)d.coachFee='0';
+    return d;
+  };
+  function syncModernFees() {
+    const modern=Number($('seasonId')?.value||0)>=2;
+    if ($('coachFee')) {if(modern)$('coachFee').value='0';$('coachFee').disabled=modern;}
+    if ($('freeMemberAdminNote'))$('freeMemberAdminNote').hidden=!modern;
+  }
   function putSeason(s){
     Object.entries(fields).forEach(([k,id])=>{if($(id))$(id).value=String(s[k]??'');});
     current=String(s.seasonId);
+    syncModernFees();
     prizeHelper.value=prizeNum(s.prize);
     previewSeason();
     $('seasonId').readOnly=seasons.some(x=>String(x.seasonId)===current);
@@ -84,12 +95,13 @@
   function newSeason() {
     const source=seasons.at(-1)||{};
     const id=Math.max(0,...seasons.map(s=>Number(s.seasonId)||0))+1;
-    const blank={...source,seasonId:String(id),name:`Season ${id}`,status:'upcoming',date:'',venueName:'',venueAddress:'',prize:'',registrationDeadline:'',highlightVideo:'',highlightNotes:'',highlightPhotos:'',champion:'',runnerUp:'',formatNotes:'',rulesNotes:'',paymentBank:'',paymentAccount:'',paymentAccountName:'',paymentCode:'',paymentInstructions:'Contact the organisers for official payment instructions.',startTime:source.startTime||'09:00',endTime:source.endTime||'18:00',maxTeams:source.maxTeams||'16',feePerPlayer:source.feePerPlayer||'30',coachFee:source.coachFee||'0',minAge:source.minAge||'14'};
+    const blank={...source,seasonId:String(id),name:`Season ${id}`,status:'upcoming',date:'',venueName:'',venueAddress:'',prize:'',registrationDeadline:'',highlightVideo:'',highlightNotes:'',highlightPhotos:'',champion:'',runnerUp:'',formatNotes:'',rulesNotes:'',paymentBank:'',paymentAccount:'',paymentAccountName:'',paymentCode:'',paymentInstructions:'Contact the organisers for official payment instructions.',startTime:source.startTime||'09:00',endTime:source.endTime||'18:00',maxTeams:'16',feePerPlayer:source.feePerPlayer||'30',coachFee:'0',minAge:source.minAge||'14'};
     putSeason(blank);$('seasonId').readOnly=false;unsaved=true;
     msg('seasonFeedback',`New ${blank.name}: the previous season's venue and prize were cleared to avoid publishing outdated details. Enter the confirmed location and prize, save settings, then activate when ready.`);
     $('seasonName').focus();
   }
-  $('seasonForm').addEventListener('input',()=>{unsaved=true;previewSeason();msg('seasonFeedback','You have unsaved changes.');});
+  $('seasonId').addEventListener('input',syncModernFees);
+  $('seasonForm').addEventListener('input',()=>{unsaved=true;syncModernFees();previewSeason();msg('seasonFeedback','You have unsaved changes.');});
   $('manageSeasonSelect').addEventListener('change',e=>{
     if(unsaved&&!confirm('Discard unsaved season changes?')){e.target.value=current;return;}
     const record=seasons.find(s=>String(s.seasonId)===e.target.value);if(record)putSeason(record);

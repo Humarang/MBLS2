@@ -72,6 +72,20 @@ def _valid_time(value):
 
 def _cloud_data_valid(action, data, sent):
     # A generic HTTP 200 or HTML login page is never accepted as a saved entry.
+    if action in ('mediaFeed','mediaEditor'):
+        return isinstance(data.get('catalog'),list) and all(isinstance(row,dict) and isinstance(row.get('seasonId'),str) and (action!='mediaFeed' or not any(k in row for k in ('draft','revision','teamNames','posterDraft','posterRevision','posterOriginal'))) for row in data['catalog'])
+    if action in ('mediaPhoto','mediaAdminPhoto'):
+        return data.get('id')==sent.get('id') and isinstance(data.get('image'),str)
+    if action=='mediaUpload':
+        return data.get('id')==sent.get('id') and type(data.get('next')) is int and type(data.get('complete')) is bool and 0<data['next']<=sent['size'] and data['complete']==(data['next']==sent['size'])
+    if action=='mediaSave':
+        if str(sent.get('mode','')).startswith('poster'):
+            if not (data.get('posterRevision')==data.get('revision') and isinstance(data.get('posterLive'),str)
+                    and isinstance(data.get('posterDraft'),str)):return False
+            if sent['mode']=='posterRemove' and data['posterLive']!='':return False
+            if sent['mode']!='posterRemove' and data['posterDraft']!=sent.get('id'):return False
+            if sent['mode']=='posterPublish' and data['posterLive']!=sent.get('id'):return False
+        return data.get('seasonId')==sent.get('seasonId') and data.get('mode')==sent.get('mode') and bool(data.get('revision'))
     if action=='public':
         season=data.get('season'); stats=data.get('stats'); seasons=data.get('seasons'); teams=data.get('confirmedTeams'); results=data.get('results')
         return (isinstance(data.get('activeSeasonId'),str) and isinstance(season,dict) and isinstance(season.get('seasonId'),str) and season.get('status') in {'upcoming','open','closed','completed'} and isinstance(seasons,list) and isinstance(teams,list) and all(isinstance(t,dict) and isinstance(t.get('teamName'),str) for t in teams) and isinstance(stats,dict) and all(isinstance(stats.get(k),int) and 0<=stats[k]<=100000 for k in ['total','confirmed','pending','waitlisted','available']) and isinstance(results,list) and all(isinstance(r,dict) and isinstance(r.get('resultId'),str) and isinstance(r.get('teamA'),str) and isinstance(r.get('stage'),str) for r in results))
@@ -118,6 +132,9 @@ def google_call(action,data=None):
         code=result.get('code')
         if code not in (400,404,409,413,503): code=503
         message=result.get('error','Google database request failed.') if code!=503 else 'Google database unavailable or not authorised. Save offline or retry later; contact the organiser if it persists.'
+        if action.startswith('media'):
+            if code==503:message='Media service unavailable. Check the Apps Script deployment, setupMedia and Drive permissions.'
+            if message=='Unknown database action.': message='Update the existing Apps Script deployment and run setupMedia before using the gallery.'
         raise APIError(code,message)
     if result.get('code') not in (200,201) or not isinstance(result.get('data'),dict): raise APIError(503,'Invalid Google database response. Retry the same reference.')
     if not _cloud_data_valid(action,result['data'],data): raise APIError(503,'The database response could not be verified. Retry the same reference or contact the organiser.')
@@ -143,7 +160,7 @@ def reply(start, status, body, content_type='application/json; charset=utf-8', h
     labels={200:'OK',201:'Created',400:'Bad Request',401:'Unauthorized',403:'Forbidden',404:'Not Found',405:'Method Not Allowed',409:'Conflict',413:'Payload Too Large',415:'Unsupported Media Type',500:'Internal Server Error',503:'Service Unavailable'}
     if isinstance(body, (dict,list)): body=json.dumps(body,ensure_ascii=False).encode()
     elif isinstance(body,str): body=body.encode()
-    common=[('Content-Type',content_type),('Content-Length',str(len(body))),('X-Content-Type-Options','nosniff'),('X-Frame-Options','DENY'),('Referrer-Policy','same-origin'),('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"),('Cache-Control','no-store')]
+    common=[('Content-Type',content_type),('Content-Length',str(len(body))),('X-Content-Type-Options','nosniff'),('X-Frame-Options','DENY'),('Referrer-Policy','same-origin'),('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self'; frame-src https://drive.google.com; media-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"),('Cache-Control','no-store')]
     if ONLINE: common.append(('Strict-Transport-Security','max-age=31536000'))
     start(f'{status} {labels[status]}',common+list(headers));return [body]
 
@@ -193,6 +210,8 @@ def submit_registration(d):
     if d.get('website'): raise APIError(400,'Invalid submission.')
     rid=valid_uuid(d.get('registrationId'))
     payload={k:text_field(d,k,n,k not in OPTIONAL) for k,n in FIELDS.items()}
+    if payload['sub2'] or (payload['sub1'] and payload['coachName']):
+        raise APIError(400,'Maximum one free optional member: choose one substitute OR one coach. No second substitute.')
     email_check(payload['captainEmail'])
     for k in CHECKS:
         if d.get(k) is not True: raise APIError(400,'Confirm payment, eligibility, rules and privacy declarations.')
@@ -254,21 +273,42 @@ def public_league(e):
         raise APIError(400,'Invalid season query.')
     return google_call('public',{'seasonId':requested[0]} if requested else {})[1]
 
-def serve_file(start,path):
+def origin_of(e):
+    host=e.get('HTTP_HOST','')
+    if not re.fullmatch(r'[A-Za-z0-9.-]{1,253}(:\d{1,5})?',host): host='localhost'
+    proto='https' if ONLINE or e.get('HTTP_X_FORWARDED_PROTO')=='https' else 'http'
+    return f'{proto}://{host}'
+
+def serve_file(start,path,origin=''):
     # Only serve files in the dedicated public directory; never serve database or source.
     target=(PUBLIC/path).resolve()
     if not target.is_relative_to(PUBLIC) or not target.is_file(): raise APIError(404,'Page not found.')
     typ=mimetypes.guess_type(target.name)[0] or 'application/octet-stream'
     if typ.startswith('text/') or typ=='application/javascript':typ+='; charset=utf-8'
-    return reply(start,200,target.read_bytes(),typ)
+    body=target.read_bytes()
+    if target.suffix=='.html': body=body.replace(b'__ORIGIN__',origin.encode())
+    return reply(start,200,body,typ)
+
+def album_image(start,m,admin):
+    sid,asset=m.groups()
+    row=google_call('mediaAdminPhoto' if admin else 'mediaPhoto',{'seasonId':sid,'id':asset})[1]
+    try: image=base64.b64decode(row['image'],validate=True)
+    except (TypeError,ValueError):raise APIError(503,'Invalid image.')
+    if len(image)>4194304 or not image.startswith(bytes([255,216,255])) or not image.endswith(bytes([255,217])):raise APIError(503,'Invalid image.')
+    return reply(start,200,image,'image/jpeg')
 
 def application(e,start):
     try:
         method=e.get('REQUEST_METHOD','GET'); path=e.get('PATH_INFO','/')
         if path=='/admin' or path=='/admin.html' or path.startswith('/api/admin/'):
             if not authenticated(e): return protected(start)
-            if path in ('/admin','/admin.html') and method=='GET':return serve_file(start,'admin.html')
-            if path=='/api/admin/connection' and method=='GET':return reply(start,200,connection_status())
+            if path in ('/admin','/admin.html') and method=='GET':return serve_file(start,'admin.html',origin_of(e))
+            if path=='/api/admin/gallery' and method=='GET':return reply(start,200,google_call('mediaEditor')[1])
+            if path=='/api/admin/gallery' and method=='POST':return reply(start,200,admin_post(e,'mediaSave',196608))
+            if path=='/api/admin/gallery/upload' and method=='POST':return reply(start,200,admin_post(e,'mediaUpload',5700000))
+            media=re.fullmatch(r'/api/admin/gallery/([1-9][0-9]{0,3})/([0-9a-f-]{36})',path)
+            if media and method=='GET':return album_image(start,media,True)
+            if path=='/api/admin/connection'  and method=='GET':return reply(start,200,connection_status())
             if path=='/api/admin/registrations' and method=='GET':return reply(start,200,{'registrations':list_regs()})
             if path=='/api/admin/seasons' and method=='GET':return reply(start,200,google_call('seasons')[1])
             if path=='/api/admin/seasons' and method=='POST':return reply(start,200,admin_post(e,'saveSeason'))
@@ -293,7 +333,10 @@ def application(e,start):
                     if e.get('HTTP_X_MBL_ADMIN')!='1':raise APIError(403,'Missing organiser request token.')
                     return reply(start,200,update_status(rid,read_json(e,4096)))
             raise APIError(404,'Organiser endpoint not found.')
-        if path=='/api/health' and method=='GET':return reply(start,200,{'ok':True})
+        if path=='/api/gallery' and method=='GET':return reply(start,200,google_call('mediaFeed')[1])
+        media=re.fullmatch(r'/api/gallery/([1-9][0-9]{0,3})/([0-9a-f-]{36})',path)
+        if media and method=='GET':return album_image(start,media,False)
+        if path=='/api/health'  and method=='GET':return reply(start,200,{'ok':True})
         if path=='/api/league' and method=='GET':return reply(start,200,public_league(e))
         if path=='/api/registrations' and method=='POST':
             status,data=submit_registration(read_json(e));return reply(start,status,data)
@@ -303,9 +346,17 @@ def application(e,start):
         if method!='GET': raise APIError(405,'Method not allowed.')
         # Explicit root pages and assets only (including admin.js, not admin HTML aliases).
         name=path.lstrip('/') or 'index.html'
-        if name in {'index.html','event.html','format.html','requirements.html','registration.html','gallery.html','sponsors.html','contact.html','privacy.html','style.css','style-redesign.css','design-app.js','site.js','registration-app.js','gallery.js','contact.js','admin.js','admin.css','sw.js','league.js','tournaments.js','tournaments.html','league.css','admin-season.js'} or (name.startswith('assets/') and '..' not in name.split('/')):
-            return serve_file(start,name)
-        raise APIError(404,'Page not found.')
+        if name in {'index.html','event.html','format.html','requirements.html','registration.html','gallery.html','sponsors.html','contact.html','privacy.html','style.css','style-redesign.css','design-app.js','site.js','registration-app.js','gallery.js','contact.js','admin.js','admin.css','sw.js','league.js','tournaments.js','tournaments.html','league.css','admin-season.js','season-media.js','media-admin.js','media.css'} or (name.startswith('assets/') and '..' not in name.split('/')):
+            return serve_file(start,name,origin_of(e))
+        origin=origin_of(e)
+        if name=='robots.txt': return reply(start,200,f'User-agent: *\nDisallow: /admin\nDisallow: /api/\nSitemap: {origin}/sitemap.xml\n','text/plain; charset=utf-8')
+        if name=='sitemap.xml':
+            pages=['','event.html','format.html','requirements.html','registration.html','tournaments.html','gallery.html','sponsors.html','contact.html','privacy.html']
+            xml='<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'+''.join(f'<url><loc>{origin}/{p}</loc></url>\n' for p in pages)+'</urlset>\n'
+            return reply(start,200,xml,'application/xml; charset=utf-8')
+        if name=='favicon.ico': return serve_file(start,'assets/league-crest.png')
+        page='<!DOCTYPE html><html lang="en-NZ"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Page not found | MBL</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#070f23;color:#fff;font-family:system-ui,sans-serif;text-align:center}a{display:inline-block;margin-top:18px;padding:12px 22px;border-radius:8px;background:#c8102e;color:#fff;font-weight:700;text-decoration:none}</style></head><body><main><h1>Page not found</h1><p>That page does not exist or has moved.</p><a href="/">Back to MBL home</a></main></body></html>'
+        return reply(start,404,page,'text/html; charset=utf-8')
     except APIError as ex:return reply(start,ex.status,{'error':ex.message})
     except Exception as ex:
         print('Application error:',type(ex).__name__,file=sys.stderr)

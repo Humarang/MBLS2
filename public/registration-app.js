@@ -12,13 +12,13 @@
   const panels = [...form.querySelectorAll('section[data-step]')].sort((a, b) => Number(a.dataset.step) - Number(b.dataset.step));
   const guided = panels.length === 4 && panels.every((panel, i) => Number(panel.dataset.step) === i + 1);
   const titles = ['Team & captain', 'Player line-up', 'Payment proof', 'Review & submit'];
-  const captions = ['Tell us who will represent your squad.', 'Add five main players and any substitutes.', 'Upload a clear image of your completed payment.', 'Check your entry and confirm the declarations.'];
+  const captions = ['Tell us who will represent your squad.', 'Five starters and one optional free substitute or coach.', 'Upload a clear image of your completed payment.', 'Check your entry and confirm the declarations.'];
   let currentStep = 1;
   let seasonSettings = null;
   let seasonLoadFailed = false;
   const price = () => seasonSettings ? Number(seasonSettings.feePerPlayer) : 0;
-  const coachPrice = () => seasonSettings ? Number(seasonSettings.coachFee || 0) : 0;
-  const calculatedFee = () => (5 + ['sub1','sub2'].filter(name=>value(name)).length) * price() + (value('coachName') ? coachPrice() : 0);
+  // Season 2+ always bills only the five starters. An optional member is free.
+  const calculatedFee = () => 5 * price();
   const registrationOpen = () => seasonSettings && seasonSettings.status === 'open' && !seasonLoadFailed;
   function enforceAvailability() {
     if ($('submitBtn')) $('submitBtn').disabled = busy || !registrationOpen();
@@ -36,6 +36,28 @@
   let disabledStates = new Map();
   const text = (id, value) => { if ($(id)) $(id).textContent = value; };
   const value = name => (form.elements.namedItem(name)?.value || '').trim();
+  // Keep the old Google Sheet columns (sub1, sub2, coachName) for compatibility.
+  // The visitor chooses ONE free additional person and the form maps that choice.
+  let lastOptionalRole = '';
+  function syncOptionalMember() {
+    const role = value('optionalRole');
+    const wrap = $('optionalMemberNameWrap');
+    const input = $('optionalMemberName');
+    if (role !== lastOptionalRole) {
+      if (lastOptionalRole && input) input.value = ''; // Never reuse a substitute's name as a coach name.
+      lastOptionalRole = role;
+    }
+    const name = value('optionalMemberName');
+    if (wrap) wrap.hidden = !role;
+    if (input) {
+      input.required = !!role;
+      if (input.setCustomValidity) input.setCustomValidity('');
+      input.placeholder = role === 'coach' ? 'Coach full name' : 'Substitute in-game name';
+    }
+    if ($('sub1')) $('sub1').value = role === 'substitute' ? name : '';
+    if ($('coachName')) $('coachName').value = role === 'coach' ? name : '';
+    if ($('sub2')) $('sub2').value = ''; // Legacy column retained but never used.
+  }
   const uuid = () => {
     if (globalThis.crypto?.randomUUID) return crypto.randomUUID();
     if (!globalThis.crypto?.getRandomValues) throw new Error('This browser cannot create a secure reference. Open the official HTTPS website in a current browser.');
@@ -97,11 +119,11 @@
   document.querySelectorAll('[data-bank-copy]').forEach(button=>button.addEventListener('click',()=>void copyBankDetail(button)));
   function updateFee() {
     updateBankReference();
-    const count = 5 + ['sub1', 'sub2'].filter(name => value(name)).length;
-    const total = seasonSettings ? `NZ$${calculatedFee().toLocaleString('en-NZ')}` : 'Checking fee…';
+    const count = 5;
+    const total = seasonSettings ? `NZ$${calculatedFee().toLocaleString('en-NZ')}` : seasonLoadFailed ? 'Unavailable' : 'Checking fee…';
     text('feeTotal', total);
     text('sidebarFee', total);
-    text('feeDetail', seasonSettings ? `${count} players × NZ$${price()}${value('coachName') && coachPrice()>0?` + NZ$${coachPrice()} coach fee`:''}. ${seasonSettings.status === 'open'?'Use verified payment details below.':'Registration is not open.'}` : 'Checking official fee for the active season.');
+    text('feeDetail', seasonSettings ? `5 starters × NZ$${price()} = NZ$${calculatedFee().toLocaleString('en-NZ')}. One substitute or coach is free. ${seasonSettings.status === 'open'?'Use verified payment details below.':'Registration is not open.'}` : 'Checking official fee for the active season.');
     text('playerCount', `${count} players`);
   }
   function renderReview() {
@@ -114,8 +136,7 @@
       ['Email', value('captainEmail') || 'Not entered'], ['Phone', value('contactNumber') || 'Not entered'],
       ['Captain MLBB ID', value('captainMlbbId') || 'Not entered'],
       ['Main players', [1, 2, 3, 4, 5].map(i => value(`player${i}`) || `Player ${i} missing`).join(', ')],
-      ['Substitutes', ['sub1', 'sub2'].map(value).filter(Boolean).join(', ') || 'None'],
-      ['Coach', value('coachName') || 'None'],
+      ['Optional free member', value('sub1') ? `Substitute: ${value('sub1')}` : value('coachName') ? `Coach: ${value('coachName')}` : 'None'],
       ['Estimated team fee', seasonSettings ? `NZ$${calculatedFee().toLocaleString('en-NZ')}` : 'Fee unavailable'],
       ['Payment image', file?.name || 'Not attached']
     ];
@@ -159,6 +180,7 @@
   }
   function checkControl(control) {
     if (fields.includes(control.name)) control.setCustomValidity(!optional.has(control.name) && !control.value.trim() ? 'Please complete this field.' : '');
+    if (control.name === 'optionalMemberName') control.setCustomValidity(value('optionalRole') && !control.value.trim() ? 'Enter the name of your optional member.' : '');
     if (control === fileInput) setFileError(fileError(fileInput.files?.[0]));
     const valid = control.checkValidity();
     if (valid) control.removeAttribute('aria-invalid');
@@ -197,7 +219,13 @@
     dirty = true;
     const target = event.target;
     if (fields.includes(target.name)) { target.setCustomValidity(''); target.removeAttribute('aria-invalid'); }
+    syncOptionalMember();
     updateFee();
+  });
+  form.addEventListener('change', event => {
+    if (!busy && (event.target.id === 'optionalRole' || event.target.id === 'optionalMemberName')) {
+      dirty = true; syncOptionalMember(); updateFee();
+    }
   });
   function clearPreview() {
     if (previewURL) URL.revokeObjectURL(previewURL);
@@ -228,8 +256,10 @@
   }
   function capture() {
     if (value('website')) throw new Error('Unable to accept this submission. Contact the organiser.');
+    syncOptionalMember();
     const payload = {website: ''};
     fields.forEach(name => { payload[name] = value(name); });
+    if (payload.sub2 || (payload.sub1 && payload.coachName)) throw new Error('Only one free optional member is allowed: substitute OR coach.');
     checks.forEach(name => { payload[name] = form.elements.namedItem(name).checked; });
     const file = fileInput.files?.[0];
     const error = fileError(file);
@@ -280,7 +310,7 @@
     fields.forEach(name => { const control = form.elements.namedItem(name); control.setCustomValidity(''); control.removeAttribute('aria-invalid'); });
     checks.forEach(name => form.elements.namedItem(name).removeAttribute('aria-invalid'));
     lastPayload = null; lastSnapshot = ''; lastFile = null; uncertain = false; dirty = false;
-    clearPreview(); setFileError(''); text('paymentFilename', 'No image selected'); updateFee(); goToStep(1, false);
+    clearPreview(); setFileError(''); text('paymentFilename', 'No image selected'); syncOptionalMember(); updateFee(); goToStep(1, false);
   }
   function receiptEmail(metadata, captainEmail) {
     const recipient = String(captainEmail || '').trim();
@@ -301,11 +331,13 @@
   }
   function showReceipt(payload, result) {
     receipt = {team: payload.teamName, reference: result.registrationId, status: result.status, receivedAt: result.receivedAt, seasonId:result.seasonId||payload.seasonId, totalFee:result.totalFee??calculatedFee(), email: receiptEmail(result.email?.receipt, payload.captainEmail)};
+    text('receiptFee', 'NZ$'+Number(receipt.totalFee).toLocaleString('en-NZ'));
     text('receiptReference', receipt.reference); text('receiptTeam', receipt.team); text('receiptStatus', receipt.status);
     text('receiptReceivedAt', `${displayTime(receipt.receivedAt)} NZ time`);
     text('receiptEmailAddress', receipt.email.to); text('receiptEmailStatus', receipt.email.label); text('receiptEmailNote', receipt.email.note);
     if ($('receiptEmailStatus')) $('receiptEmailStatus').dataset.state = receipt.email.status;
     if ($('receipt')) {
+      renderReceiptPNG(receipt);
       $('receipt').hidden = false; $('receipt').tabIndex = -1;
       form.hidden = true; if ($('registrationSteps')) $('registrationSteps').hidden = true;
       $('receipt').focus({preventScroll: true}); $('receipt').scrollIntoView({block: 'start', behavior: 'smooth'});
@@ -315,15 +347,69 @@
     if (busy) return;
     if ($('receipt')) $('receipt').hidden = true;
     form.hidden = false; if (guided && $('registrationSteps')) $('registrationSteps').hidden = false;
+    if($('receiptImagePanel')){$('receiptImagePanel').hidden=true;$('receiptImagePanel').open=false;}
+    if($('receiptImage'))$('receiptImage').removeAttribute('src');
+    if($('downloadReceipt')){$('downloadReceipt').hidden=true;$('downloadReceipt').removeAttribute('href');}
     receipt = null; announce(''); goToStep(1);
   });
-  $('downloadReceipt')?.addEventListener('click', () => {
-    if (!receipt) return;
-    const lines = [`MBL SEASON ${receipt.seasonId} — REGISTRATION RECEIPT`, '', `Team: ${receipt.team}`, `Reference: ${receipt.reference}`, `Received: ${displayTime(receipt.receivedAt)} (Pacific/Auckland)`, `Review status: ${receipt.status}`, `Fee recorded: NZ$${receipt.totalFee}`, `Captain email: ${receipt.email.to}`, `Receipt email: ${receipt.email.label}`, receipt.email.note, '', 'This receipt confirms that your registration was received.', 'Payment verification and the team place remain subject to organiser review.', '', `Tournament: MBL Season ${receipt.seasonId}`, 'Contact: mbl@bagsiclaw.co.nz'];
-    const url = URL.createObjectURL(new Blob([lines.join('\n')], {type: 'text/plain;charset=utf-8'}));
-    const link = el('a'); link.href = url; link.download = `MBL-receipt-${receipt.reference}.txt`;
-    document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
-  });
+  // Build a real PNG from the returned receipt, without uploading contact details again.
+  function renderReceiptPNG(entry) {
+    const link=$('downloadReceipt');
+    if(!link || !$('receiptImage') || !$('receiptImagePanel'))return;
+    try {
+      const sheet=el('canvas');
+      sheet.width=1200;
+      const ctx=sheet.getContext('2d');
+      if(!ctx)throw Error('Canvas unavailable');
+      const rows=[
+        ['Team',entry.team],['Registration reference',entry.reference],
+        ['Received in New Zealand',displayTime(entry.receivedAt)],
+        ['Review status',entry.status],['Recorded team fee','NZ$'+Number(entry.totalFee).toLocaleString('en-NZ')],
+        ['Captain email',entry.email.to],['Receipt email',entry.email.label],
+      ];
+      const lines=(value,font)=>{
+        ctx.font=font;
+        const out=[]; let line='';
+        for(const ch of String(value)){
+          if(ctx.measureText(line+ch).width>1040){out.push(line);line='';}
+          line+=ch;
+        }
+        out.push(line);return out;
+      };
+      const valueFont='bold 35px Arial, sans-serif';
+      const wrapped=rows.map(([label,val])=>[label,lines(val,valueFont)]);
+      const bottom=wrapped.reduce((v,[,arr])=>v+90+arr.length*46,245);
+      sheet.height=bottom+230;
+      const type=(word,x,y,font,color)=>{ctx.font=font;ctx.fillStyle=color;ctx.fillText(word,x,y);};
+      ctx.fillStyle='white';ctx.fillRect(0,0,sheet.width,sheet.height);
+      ctx.fillStyle='#0d388e';ctx.fillRect(0,0,810,18);
+      ctx.fillStyle='#da1436';ctx.fillRect(810,0,390,18);
+      type('MBL    /    BAGSIC LAW LEAGUE    /    SEASON '+entry.seasonId,80,105,'bold 29px Arial','#da1436');
+      type('Registration receipt',80,190,'bold 64px Arial','#0a2967');
+      let y=245;
+      for (const [label,parts] of wrapped) {
+        ctx.fillStyle='#d4dfef';ctx.fillRect(80,y,1040,2);
+        type(label.toUpperCase(),80,y+44,'bold 23px Arial','#415b82');
+        y+=92;
+        for(const line of parts){type(line,80,y,valueFont,'#0a2967'); y+=46;}
+        y-=2;
+      }
+      type('This receipt records your entry. It is not proof of approval.',80,bottom+50,'bold 28px Arial','#da1436');
+      type('The organisers review your team and payment separately.',80,bottom+101,'28px Arial','#0a2967');
+      type('mbl@bagsiclaw.co.nz',80,bottom+163,'bold 28px Arial','#0d388e');
+      const url=sheet.toDataURL('image/png');
+      if(!url.startsWith('data:image/png;base64,iVBORw0KGgo'))throw Error('PNG unavailable');
+      link.href=url;
+      link.download='MBL-receipt-'+entry.reference+'.png';
+      link.hidden=false;
+      $('receiptImage').src=url;
+      $('receiptImagePanel').hidden=false;
+    }catch{
+      const panel=$('receiptImagePanel');
+      // A failed image conversion does not change the registration or the email status.
+      if(typeof panel?.insertAdjacentText==='function')panel.insertAdjacentText('beforebegin','PNG unavailable. Take a screenshot of your receipt before closing this page.');
+    }
+  }
   function openDB() {
     return new Promise((resolve, reject) => {
       if (!window.indexedDB) { reject(new Error('Offline storage is not available in this browser.')); return; }
@@ -437,13 +523,13 @@
   window.addEventListener('offline', connectivity);
   window.addEventListener('beforeunload', event => { if (busy || dirty) { event.preventDefault(); event.returnValue = ''; } });
   // Never allow a payment or new submission until the live season is verified.
-  enforceAvailability(); updateFee(); connectivity();
+  syncOptionalMember(); enforceAvailability(); updateFee(); connectivity();
   if (window.MBLLeague) window.MBLLeague.then(league=>{
     seasonSettings=league.season;seasonLoadFailed=false;updateFee();enforceAvailability();
     if(!registrationOpen()) announce(`Registration for ${seasonSettings.name} is ${seasonSettings.status}. You can still view the form, but submissions are unavailable.`, '');
     if(league.stats.available===0 && registrationOpen()) announce('All confirmed slots are filled. A new submission may be waitlisted and is not a guaranteed team place.');
   }).catch(()=>{
-    seasonLoadFailed=true;seasonSettings=null;updateFee();enforceAvailability();announce('Tournament fees could not be verified. Do not make payment. Registration is temporarily unavailable.', 'error', true);
+    seasonLoadFailed=true;seasonSettings=null;updateFee();enforceAvailability();announce('Tournament fees could not be verified. Do not make payment. Registration is temporarily unavailable.', 'error');
   });
   else {seasonLoadFailed=true;enforceAvailability();announce('Season configuration is unavailable. Reload the website to check registration status.', 'error', true);} 
   refreshQueue().catch(() => {
